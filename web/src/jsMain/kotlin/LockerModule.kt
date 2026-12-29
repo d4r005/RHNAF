@@ -247,6 +247,56 @@ fun LockerModule(client: HttpClient, scope: CoroutineScope, canEdit: Boolean) {
 
         // ===================== LOCKERS RETIRADOS POR PERIODO =====================
         Div({ style { padding(16.px); backgroundColor(Color.white); borderRadius(10.px); property("border", "1px solid #e2e8f0"); marginBottom(16.px) } }) {
+            H3({ style { margin(0.px, 0.px, 6.px, 0.px); color(Color("#0f172a")) } }) { Text("Descargar listado general de lockers") }
+            P({ style { fontSize(13.px); color(Color("#64748b")); margin(0.px, 0.px, 10.px, 0.px) } }) {
+                Text("Todos los casilleros con su estado y titular vigente (más el resumen de asignados y libres al final del Excel).")
+            }
+            Div({ style { display(DisplayStyle.Flex); gap(8.px); alignItems(AlignItems.Center); flexWrap(FlexWrap.Wrap) } }) {
+                Button({
+                    style { padding(6.px, 14.px); backgroundColor(Color("#16a34a")); color(Color.white); property("border", "none"); borderRadius(6.px); cursor("pointer"); fontSize(13.px) }
+                    onClick {
+                        val opts = js("({})"); opts.headers = js("({})"); opts.headers.Authorization = "Bearer $apiAuthToken"
+                        val fecha = js("new Date().toISOString().slice(0,10)")
+                        window.asDynamic().fetch("$BACKEND_URL/api/v1/lockers/export/xlsx", opts)
+                            .then { r: dynamic -> r.blob() }
+                            .then { b: dynamic ->
+                                val url = window.asDynamic().URL.createObjectURL(b) as String
+                                val a = js("document.createElement('a')")
+                                a.href = url
+                                a.download = "listado_lockers_" + fecha + ".xlsx"
+                                js("document.body.appendChild(a)")
+                                a.click()
+                                js("document.body.removeChild(a)")
+                                window.setTimeout({ window.asDynamic().URL.revokeObjectURL(url) }, 3000)
+                            }
+                            .`catch` { e: dynamic -> scope.launch { error = "No se pudo descargar el Excel: " + (e.message ?: "error") } }
+                    }
+                }) { Text("Descargar Excel") }
+                Button({
+                    style { padding(6.px, 14.px); backgroundColor(Color("#475569")); color(Color.white); property("border", "none"); borderRadius(6.px); cursor("pointer"); fontSize(13.px) }
+                    onClick {
+                        val opts = js("({})"); opts.headers = js("({})"); opts.headers.Authorization = "Bearer $apiAuthToken"
+                        val fecha = js("new Date().toISOString().slice(0,10)")
+                        window.asDynamic().fetch("$BACKEND_URL/api/v1/lockers/export/csv", opts)
+                            .then { r: dynamic -> r.blob() }
+                            .then { b: dynamic ->
+                                val url = window.asDynamic().URL.createObjectURL(b) as String
+                                val a = js("document.createElement('a')")
+                                a.href = url
+                                a.download = "listado_lockers_" + fecha + ".csv"
+                                js("document.body.appendChild(a)")
+                                a.click()
+                                js("document.body.removeChild(a)")
+                                window.setTimeout({ window.asDynamic().URL.revokeObjectURL(url) }, 3000)
+                            }
+                            .`catch` { e: dynamic -> scope.launch { error = "No se pudo descargar el CSV: " + (e.message ?: "error") } }
+                    }
+                }) { Text("Descargar CSV") }
+            }
+        }
+
+        // ===================== RETIRADOS POR PERIODO =====================
+        Div({ style { padding(16.px); backgroundColor(Color.white); borderRadius(10.px); property("border", "1px solid #e2e8f0"); marginBottom(16.px) } }) {
             H3({ style { margin(0.px, 0.px, 6.px, 0.px); color(Color("#0f172a")) } }) { Text("Lockers retirados por periodo") }
             P({ style { fontSize(13.px); color(Color("#64748b")); margin(0.px, 0.px, 10.px, 0.px) } }) {
                 Text("Elige el rango con el calendario y descarga el listado de casilleros liberados en ese periodo, con el nombre de quien lo tenia.")

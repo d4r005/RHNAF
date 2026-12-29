@@ -214,6 +214,81 @@ fun Route.lockerRouting() {
             }
         }
 
+        // ---------- LISTADO GENERAL DESCARGABLE (CSV y Excel) ----------
+        // Entrega TODOS los casilleros con su asignacion vigente, para imprimir
+        // o trabajar en Excel. El CSV lleva BOM para que Excel respete acentos.
+        get("/export/csv") {
+            safeApiCall(call) {
+                requireRoleOr403(call, Roles.ALL) ?: return@safeApiCall
+                val items = DatabaseFactory.dbQuery {
+                    LockerTable.selectAll().orderBy(LockerTable.numero to SortOrder.ASC).map(::lockerFrom)
+                }
+                fun csv(v: String) = "\"" + v.replace("\"", "\"\"") + "\""
+                val lineas = mutableListOf<String>()
+                lineas.add("N° de casillero;Estado;Nombre del titular;N° de empleado;Fecha de candado;Llave copia;Préstamo de llave;Devolución de llave;Notas")
+                items.forEach { l ->
+                    lineas.add(listOf(
+                        l.numero.toString(), l.estado, l.nombre, l.employeeId,
+                        l.fechaCandado, l.llaveCopia, l.fechaPrestamoLlave, l.fechaDevolucionLlave, l.notas
+                    ).joinToString(";") { csv(it) })
+                }
+                val cuerpo = "\ufeff" + lineas.joinToString("\r\n")
+                call.response.headers.append(HttpHeaders.ContentDisposition,
+                    "attachment; filename=\"listado_lockers_${hoy()}.csv\"")
+                call.respondBytes(cuerpo.toByteArray(Charsets.UTF_8), ContentType("text", "csv"))
+            }
+        }
+
+        get("/export/xlsx") {
+            safeApiCall(call) {
+                requireRoleOr403(call, Roles.ALL) ?: return@safeApiCall
+                val items = DatabaseFactory.dbQuery {
+                    LockerTable.selectAll().orderBy(LockerTable.numero to SortOrder.ASC).map(::lockerFrom)
+                }
+                org.apache.poi.xssf.usermodel.XSSFWorkbook().use { wb ->
+                    val hoja = wb.createSheet("Listado de lockers")
+                    val headers = listOf("N° de casillero", "Estado", "Nombre del titular", "N° de empleado",
+                        "Fecha de candado", "Llave copia", "Préstamo de llave", "Devolución de llave", "Notas")
+                    val hr = hoja.createRow(0)
+                    val estiloHeader = wb.createCellStyle().apply { setFont(wb.createFont().apply { bold = true }) }
+                    headers.forEachIndexed { i, h ->
+                        val c = hr.createCell(i)
+                        c.setCellValue(h)
+                        c.cellStyle = estiloHeader
+                    }
+                    items.forEachIndexed { fila, l ->
+                        val row = hoja.createRow(fila + 1)
+                        row.createCell(0).setCellValue(l.numero.toDouble())
+                        row.createCell(1).setCellValue(l.estado)
+                        row.createCell(2).setCellValue(l.nombre)
+                        row.createCell(3).setCellValue(l.employeeId)
+                        row.createCell(4).setCellValue(l.fechaCandado)
+                        row.createCell(5).setCellValue(l.llaveCopia)
+                        row.createCell(6).setCellValue(l.fechaPrestamoLlave)
+                        row.createCell(7).setCellValue(l.fechaDevolucionLlave)
+                        row.createCell(8).setCellValue(l.notas)
+                    }
+                    headers.indices.forEach { hoja.autoSizeColumn(it) }
+                    // Fila de resumen al final, para que el listado impreso cuadre solo.
+                    val libres = items.count { it.estado == "Libre" }
+                    val resumen = hoja.createRow(items.size + 2)
+                    resumen.createCell(0).setCellValue("Total")
+                    resumen.createCell(1).setCellValue(items.size.toDouble())
+                    resumen.createCell(2).setCellValue("Asignados")
+                    resumen.createCell(3).setCellValue((items.size - libres).toDouble())
+                    resumen.createCell(4).setCellValue("Libres")
+                    resumen.createCell(5).setCellValue(libres.toDouble())
+
+                    val out = java.io.ByteArrayOutputStream()
+                    wb.write(out)
+                    call.response.headers.append(HttpHeaders.ContentDisposition,
+                        "attachment; filename=\"listado_lockers_${hoy()}.xlsx\"")
+                    call.respondBytes(out.toByteArray(),
+                        ContentType.parse("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                }
+            }
+        }
+
         get("/resumen") {
             safeApiCall(call) {
                 requireRoleOr403(call, Roles.ALL) ?: return@safeApiCall
