@@ -11,6 +11,12 @@ import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 
 object DatabaseFactory {
+    // true cuando DATABASE_URL existe pero no se pudo conectar y se arranco en H2.
+    @Volatile var degradado: Boolean = false
+        private set
+    @Volatile var degradadoMotivo: String? = null
+        private set
+
     fun init() {
         // --------------------------------------------------------------
         // Persistencia real: si existe DATABASE_URL (Postgres, ej. Neon/
@@ -25,10 +31,33 @@ object DatabaseFactory {
         // --------------------------------------------------------------
         val rawDatabaseUrl = System.getenv("DATABASE_URL")
 
+        // Si Postgres no responde (proyecto de Supabase borrado/pausado, DNS que no
+        // resuelve, red caida), ANTES el proceso moria en el arranque con
+        // PSQLException + HikariPool.checkFailFast y el Space quedaba en
+        // RUNTIME_ERROR sin servir ni el login. Ahora degradamos a H2 en memoria
+        // para que la aplicacion arranque y el problema se vea en /api/health en
+        // lugar de un crash opaco. IMPORTANTE: en modo degradado los datos NO se
+        // persisten; hay que corregir DATABASE_URL.
         val database = if (!rawDatabaseUrl.isNullOrBlank()) {
-            val (jdbcUrl, user, password) = parsePostgresUrl(rawDatabaseUrl)
-            println("[DatabaseFactory] Usando Postgres persistente en ${jdbcUrl.substringBefore("?")}")
-            Database.connect(createHikariDataSource(jdbcUrl, "org.postgresql.Driver", user, password))
+            try {
+                val (jdbcUrl, user, password) = parsePostgresUrl(rawDatabaseUrl)
+                println("[DatabaseFactory] Usando Postgres persistente en ${jdbcUrl.substringBefore("?")}")
+                val ds = createHikariDataSource(jdbcUrl, "org.postgresql.Driver", user, password)
+                // Fuerza una conexion real AHORA para detectar credenciales/DNS malos
+                // en el arranque y poder degradar en vez de fallar mas adelante.
+                ds.connection.use { it.createStatement().use { st -> st.execute("SELECT 1") } }
+                Database.connect(ds)
+            } catch (e: Exception) {
+                degradado = true
+                degradadoMotivo = (e.message ?: e.toString()).take(300)
+                println("================================================================")
+                println("[DatabaseFactory] ERROR CRITICO DE BASE DE DATOS")
+                println("[DatabaseFactory] DATABASE_URL configurada pero inaccesible: $degradadoMotivo")
+                println("[DatabaseFactory] El servidor arranca en MODO DEGRADADO (H2 en memoria).")
+                println("[DatabaseFactory] Los datos NO se guardaran hasta corregir DATABASE_URL.")
+                println("================================================================")
+                Database.connect(createHikariDataSource("jdbc:h2:mem:degradado;DB_CLOSE_DELAY=-1", "org.h2.Driver"))
+            }
         } else {
             println("[DatabaseFactory] ADVERTENCIA: DATABASE_URL no configurada, usando H2 local (./build/db). Esto se BORRA en cada redeploy.")
             Database.connect(createHikariDataSource("jdbc:h2:file:./build/db", "org.h2.Driver"))

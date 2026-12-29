@@ -82,6 +82,10 @@ private val PUBLIC_PATHS = setOf(
     "/api/v1/asistencia/hikvision",
     "/api/v1/asistencia/sync",
     // Puente planta-nube (script sync_all.py en la PC local): no tiene usuario de login
+    // Diagnostico publico: permite ver si el servidor arranco bien y si la base
+    // de datos responde, sin necesidad de credenciales (util cuando el Space
+    // falla y solo se ve un error generico).
+    "/api/health",
     "/api/v1/asistencia/poll-task",
     "/api/v1/asistencia/update-task",
     "/api/v1/asistencia/backfill-metadata",
@@ -164,6 +168,17 @@ fun Application.module() {
     }
     
     routing {
+        // Diagnostico de salud (publico). Si 'degradado' es true, DATABASE_URL
+        // apunta a una base inaccesible y los datos NO se estan persistiendo.
+        get("/api/health") {
+            call.respond(mapOf(
+                "status" to if (DatabaseFactory.degradado) "degradado" else "ok",
+                "baseDeDatos" to if (DatabaseFactory.degradado) "memoria-temporal" else "postgres",
+                "detalle" to (DatabaseFactory.degradadoMotivo ?: ""),
+                "hora" to java.time.LocalDateTime.now().toString()
+            ))
+        }
+
         // ============ INTERCEPTOR DE AUTENTICACIÓN ============
         // Valida que todas las peticiones a /api/ tengan un token válido,
         // excepto las rutas públicas definidas arriba.
